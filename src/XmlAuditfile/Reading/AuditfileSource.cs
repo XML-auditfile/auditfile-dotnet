@@ -30,7 +30,8 @@ public sealed class AuditfileSource
         FromStreams((name, stream));
 
     /// <summary>
-    /// A split audit file as streams that can be read only once: the first part followed by its continuation parts, in order.
+    /// A split audit file as streams that can be read only once, in order: the first part followed by its continuation parts,
+    /// or parts that are complete audit files each.
     /// The streams are not disposed by the reader.
     /// </summary>
     public static AuditfileSource FromStreams(params (string Name, Stream Stream)[] parts) =>
@@ -50,7 +51,8 @@ public sealed class AuditfileSource
         FromFactories((name, open));
 
     /// <summary>
-    /// A split audit file as stream factories: the first part followed by its continuation parts, in order.
+    /// A split audit file as stream factories, in order: the first part followed by its continuation parts,
+    /// or parts that are complete audit files each.
     /// Every factory returns a fresh stream on every call, so the source can be read twice. The reader disposes the streams it gets.
     /// </summary>
     public static AuditfileSource FromFactories(params (string Name, Func<Stream> Open)[] parts) =>

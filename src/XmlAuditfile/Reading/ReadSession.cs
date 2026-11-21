@@ -129,7 +129,7 @@ internal sealed class ReadSession
             observers.Add(new XafRules(Schema, Diagnostics));
         }
 
-        var loader = new RowLoader(reader, Schema, Resolution, _options, Diagnostics, observers, concatenated, _parts);
+        var loader = new RowLoader(reader, Schema, Resolution, _options, Diagnostics, observers, concatenated, _parts, merge: _source.Parts.Count > 1);
         foreach (var row in loader.Rows(cancellationToken))
         {
             _rowCounts[row.Table.Index]++;
@@ -183,9 +183,10 @@ internal sealed class ReadSession
             }
 
             long[] counts;
+            int documents;
             try
             {
-                counts = CountRows(reader, concatenated, cancellationToken);
+                counts = CountRows(reader, concatenated, out documents, cancellationToken);
                 if (counts.Length == 0)
                 {
                     return;
@@ -205,15 +206,20 @@ internal sealed class ReadSession
             _parts = concatenated.Completed;
             var byName = Resolution!.Version.Manifest.Tables.ToDictionary(t => t.Name, t => counts[t.Index], StringComparer.Ordinal);
             CheckTables(byName);
-            Schema = AuditfileSchema.Create(Resolution.Version, Resolution.FileNamespace, Resolution.Source, Resolution.Dialect?.Name, byName);
+
+            // Parts that are complete audit files repeat the header, the company and master data, which loading merges:
+            // the rows per table are known only then, so the schema has no counts rather than counts that are too high.
+            Schema = AuditfileSchema.Create(Resolution.Version, Resolution.FileNamespace, Resolution.Source, Resolution.Dialect?.Name,
+                documents > 1 ? null : byName);
         }
     }
 
     /// <summary>
-    /// Walks the document (validating it when the reader validates) and counts the rows per table index.
-    /// Recognizes a dialect by the software description on the way. Returns an empty array after XAF-X003.
+    /// Walks the document (validating it when the reader validates) and counts the rows per table index and the documents:
+    /// more than one for a split audit file of complete files. Recognizes a dialect by the software description on the way.
+    /// Returns an empty array after XAF-X003, or XAF-V005 for a part with another root element.
     /// </summary>
-    private long[] CountRows(XmlReader reader, ConcatenatedStream concatenated, CancellationToken cancellationToken)
+    private long[] CountRows(XmlReader reader, ConcatenatedStream concatenated, out int documents, CancellationToken cancellationToken)
     {
         var resolution = Resolution!;
         var plan = new MappingPlan(AuditfileSchema.Create(resolution.Version, resolution.FileNamespace, resolution.Source, null, rowCounts: null));
@@ -224,6 +230,8 @@ internal sealed class ReadSession
         StringBuilder? software = null;
         var softwareDepth = -1;
         long read = 0;
+        var sequence = new DocumentSequence(resolution.Version, line => PartOf(line, concatenated), line => LastPartOf(line, concatenated));
+        documents = 0;
 
         while (reader.Read())
         {
@@ -239,6 +247,17 @@ internal sealed class ReadSession
                 software = null;
             }
 
+            if (reader.NodeType == XmlNodeType.EndElement)
+            {
+                sequence.End(reader);
+            }
+            else if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA && reader.Depth == 0)
+            {
+                // Only a source of several parts is read as a fragment, which allows text outside the root element.
+                sequence.TextOutsideRootElement(reader, Diagnostics, null);
+                return Array.Empty<long>();
+            }
+
             if (reader.NodeType != XmlNodeType.Element)
             {
                 continue;
@@ -249,6 +268,16 @@ internal sealed class ReadSession
             {
                 Diagnostics.Add("XAF-X003", LocationOf(reader, concatenated), ("max", _options.MaxDepth));
                 return Array.Empty<long>();
+            }
+
+            if (depth == 0)
+            {
+                if (!sequence.Start(reader, Diagnostics))
+                {
+                    return Array.Empty<long>();
+                }
+
+                documents = sequence.Count;
             }
 
             var parent = depth == 0 ? plan.Root : nodes[depth - 1];
@@ -316,7 +345,10 @@ internal sealed class ReadSession
             }
 
             peekable.Rewind();
-            reader = XmlReader.Create(peekable, BaseSettings(closeInput: true));
+            // A source of several parts is read as a fragment: a part that follows a complete document is a complete audit
+            // file itself, whose root element follows the one before (DocumentSequence checks the rest).
+            var fragment = _source.Parts.Count > 1;
+            reader = XmlReader.Create(peekable, BaseSettings(closeInput: true, fragment));
             owned = null;
             if (Resolution!.NeedsMapping)
             {
@@ -337,7 +369,7 @@ internal sealed class ReadSession
                     return null;
                 }
 
-                var settings = BaseSettings(closeInput: true);
+                var settings = BaseSettings(closeInput: true, fragment);
                 settings.ValidationType = ValidationType.Schema;
                 settings.Schemas = schemas;
 
@@ -486,8 +518,9 @@ internal sealed class ReadSession
         }
     }
 
-    private XmlReaderSettings BaseSettings(bool closeInput) => new()
+    private XmlReaderSettings BaseSettings(bool closeInput, bool fragment = false) => new()
     {
+        ConformanceLevel = fragment ? ConformanceLevel.Fragment : ConformanceLevel.Document,
         DtdProcessing = DtdProcessing.Prohibit,
         XmlResolver = null,
         IgnoreComments = true,
@@ -522,5 +555,32 @@ internal sealed class ReadSession
         }
 
         return parts.Count + 1;
+    }
+
+    /// <summary>
+    /// The last part a line can belong to. A part that ends with a line break shares its last, empty line with the next part,
+    /// whose first line continues it: <see cref="PartOf(int, IReadOnlyList{PartInfo})"/> gives the earlier part for such a
+    /// line, this the later one. Only the parts read completely so far are known.
+    /// </summary>
+    internal static int LastPartOf(int line, ConcatenatedStream concatenated) =>
+        Math.Min(LastPartOf(line, concatenated.Completed), concatenated.PartCount);
+
+    internal static int LastPartOf(int line, IReadOnlyList<PartInfo> parts)
+    {
+        long start = 1;
+        var part = 1;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            // The next part starts on the last line of this one.
+            start += parts[i].Lines - 1;
+            if (line < start)
+            {
+                break;
+            }
+
+            part = i + 2;
+        }
+
+        return part;
     }
 }

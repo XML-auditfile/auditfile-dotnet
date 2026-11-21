@@ -18,6 +18,9 @@ internal sealed class ReferenceChecker : IRowObserver
     private readonly Dictionary<SchemaTable, List<KeyState>> _keysByTable = new();
     private readonly Dictionary<SchemaTable, List<ReferenceState>> _referencesByTable = new();
 
+    /// <summary>Keys and references are checked on the rows handed out, so repeated master data is not a duplicate key.</summary>
+    public bool ChecksEachPart => false;
+
     public ReferenceChecker(AuditfileSchema schema, DiagnosticCollector diagnostics)
     {
         _diagnostics = diagnostics;

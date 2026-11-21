@@ -38,7 +38,8 @@ internal sealed class NonClosingStream(Stream inner) : ForwardOnlyStream
 
 /// <summary>
 /// Reads the parts of a source one after another as one document.
-/// For continuation parts a leading byte order mark and XML declaration are skipped.
+/// For every part after the first a leading byte order mark and XML declaration are skipped: a continuation part continues
+/// the document, and a part that is a complete audit file itself follows it as the next root element of a fragment.
 /// Collects size, SHA-256 and line count per part when <see cref="CollectStatistics"/> is set.
 /// </summary>
 internal sealed class ConcatenatedStream : ForwardOnlyStream
@@ -64,6 +65,9 @@ internal sealed class ConcatenatedStream : ForwardOnlyStream
     }
 
     public bool CollectStatistics { get; }
+
+    /// <summary>Number of parts of the source.</summary>
+    public int PartCount => _parts.Count;
 
     /// <summary>Statistics of the parts read completely so far.</summary>
     public IReadOnlyList<PartInfo> Completed => _completed;
