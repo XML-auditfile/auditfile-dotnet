@@ -23,7 +23,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Version>0.1.0-alpha</Version>
+    <Version>1.0.0</Version>
     <Authors>XML-auditfile</Authors>
     <Company>XML-auditfile</Company>
     <Copyright>Copyright 2026 XML-auditfile</Copyright>
