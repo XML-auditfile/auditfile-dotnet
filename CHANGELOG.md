@@ -27,3 +27,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Views from auditfile-spec (`AuditfileVersion.Views`, `ViewDefinition.Run`, `MemorySink.Run`): trial balance, ledger entries and more, with parameters and diagnostics XAF-Q001/Q002.
 - Views: joins with `alternatives` (`ViewJoin.Alternatives`) and the `pseudonym` operation (`ViewOperator.Pseudonym`,
   `ViewValue.Prefix`); the views `ledger` and `ledger_pseudonymized`.
+
+### Fixed
+- A split audit file whose parts are complete audit files (each with its own root element, header and company) is read
+  as one, instead of failing with XAF-X001: the header and company come from the first part, repeated master data is
+  merged by key, every part adds its own transactions, and each part is validated and checked against its own counts
+  and totals. A later part with another root element gives XAF-V005.

@@ -25,6 +25,12 @@ internal sealed class XafRules : IRowObserver
     private readonly SchemaTable? _transaction;
     private readonly SchemaColumn? _transactionNumber;
 
+    /// <summary>
+    /// Sees every row as read, also the header, company and master data that a later part of a split audit file of
+    /// complete files repeats and that are not handed out again: each part's counts and totals are checked against its own lines.
+    /// </summary>
+    public bool ChecksEachPart => true;
+
     public XafRules(AuditfileSchema schema, DiagnosticCollector diagnostics)
     {
         _diagnostics = diagnostics;
@@ -136,7 +142,7 @@ internal sealed class XafRules : IRowObserver
     private sealed class TotalsRule(Lines lines, SchemaTable owner, bool perParent, SchemaColumn count, SchemaColumn debit, SchemaColumn credit)
     {
         private readonly Dictionary<long, Totals> _byParent = new();
-        private readonly Totals _all = new();
+        private Totals _all = new();
 
         public void OnRow(AuditfileRow row, DiagnosticCollector diagnostics)
         {
@@ -167,6 +173,11 @@ internal sealed class XafRules : IRowObserver
             Compare(row, count.Name, row.GetInteger(count), actual.Count, diagnostics);
             Compare(row, debit.Name, row.GetDecimal(debit), actual.Debit, diagnostics);
             Compare(row, credit.Name, row.GetDecimal(credit), actual.Credit, diagnostics);
+            if (!perParent)
+            {
+                // The next owner is the company of the next part of a split audit file of complete files, with its own lines.
+                _all = new Totals();
+            }
         }
 
         private static void Compare<T>(AuditfileRow row, string field, T? expected, T actual, DiagnosticCollector diagnostics)
